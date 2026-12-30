@@ -823,6 +823,31 @@ function loadSave() {
   } catch (e) {}
   ensureCodexArrays();
   ensureRepeatQuestBase();
+  autoCleanBag();
+}
+function autoCleanBag() {
+  const eqSet = new Set(Object.values(P.eq || {}));
+  let dust = 0, gold = 0, cnt = 0;
+  const keep = [];
+  for (const id of (P.bag || [])) {
+    recordSeenItem(id);
+    if (eqSet.has(id)) {
+      if (!keep.includes(id)) keep.push(id);
+    } else {
+      const it = itemById(id);
+      if (it) {
+        dust += RARITY[it.r].dust;
+        gold += 60 * (R_ORDER.indexOf(it.r) + 1);
+        cnt++;
+      }
+    }
+  }
+  P.bag = keep;
+  if (cnt > 0) {
+    P.stones += dust;
+    P.gold += gold;
+    saveData();
+  }
 }
 function saveData() { P.lastSavedAt = Date.now(); try { localStorage.setItem(activeSaveKey(), JSON.stringify(P)); } catch (e) {} }
 function toast(msg) { const el = document.getElementById("toast"); el.textContent = msg; el.style.display = "block"; clearTimeout(window.__tt); window.__tt = setTimeout(() => el.style.display = "none", 2200); }
@@ -1012,10 +1037,26 @@ function popCapsuleManual() {
 }
 function equipAlertCap() {
   if (!alertItem) return;
+  const oldId = P.eq[alertItem.slot];
+  let salvageMsg = "";
+  if (oldId && oldId !== alertItem.id) {
+    const oldIt = itemById(oldId);
+    if (oldIt) {
+      recordSeenItem(oldId);
+      const d = RARITY[oldIt.r].dust;
+      const g = 60 * (R_ORDER.indexOf(oldIt.r) + 1);
+      P.stones += d;
+      P.gold += g;
+      salvageMsg = ` (이전 장비 자동 분해 💎+${d})`;
+    }
+    P.bag = (P.bag || []).filter(id => id !== oldId);
+  }
+  recordSeenItem(alertItem.id);
   if (!P.bag.includes(alertItem.id)) P.bag.push(alertItem.id);
   P.eq[alertItem.slot] = alertItem.id;
-  toast(`✅ ${alertItem.name} 장착!`);
-  alertItem = null; document.getElementById("capAlert").style.display = "none"; saveData();
+  toast(`✅ ${alertItem.name} 장착!${salvageMsg}`);
+  alertItem = null; document.getElementById("capAlert").style.display = "none";
+  saveData(); updateTopHUD(); if (curTab === "gear") renderGear();
 }
 function disposeAlertCap() {
   if (!alertItem) return;
