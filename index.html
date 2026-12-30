@@ -704,7 +704,7 @@ function defaultPlayer(mode) {
     lastForge: "", lastGamble: "골드를 걸고 대박을 노려 보세요!",
     rebirthUp: { atk: 0, gold: 0, crit: 0 },
     aug: {},
-    qIdx: 0, lastSavedAt: Date.now(),
+    qIdx: 0, qBase: null, lastSavedAt: Date.now(),
   };
 }
 const RARITY = {
@@ -818,9 +818,11 @@ function loadSave() {
       P = Object.assign(P, d);
       P.aug = d.aug || {};
       P.rebirthUp = Object.assign({ atk:0, gold:0, crit:0 }, d.rebirthUp||{});
+      if (typeof d.qBase !== "number" || !Number.isFinite(d.qBase)) P.qBase = null;
     }
   } catch (e) {}
   ensureCodexArrays();
+  ensureRepeatQuestBase();
 }
 function saveData() { P.lastSavedAt = Date.now(); try { localStorage.setItem(activeSaveKey(), JSON.stringify(P)); } catch (e) {} }
 function toast(msg) { const el = document.getElementById("toast"); el.textContent = msg; el.style.display = "block"; clearTimeout(window.__tt); window.__tt = setTimeout(() => el.style.display = "none", 2200); }
@@ -865,8 +867,45 @@ function showGuideOn(el, label="👇 여기!") {
   const d = document.createElement("div"); d.className="guide-arrow"; d.textContent=label; el.appendChild(d); guideTarget=el;
   setTimeout(()=>{ if(guideTarget===el) clearGuide(); }, 6500);
 }
+function getRepeatQuest(idx) {
+  const repIdx = idx - QUESTS.length;
+  const tier = Math.floor(repIdx / 3);
+  const slot = repIdx % 3;
+  const goldScale = Math.pow(1.032, Math.max(0, (P.bestWave || 1) - 1));
+  if (slot === 0) {
+    const goal = 30 + Math.min(50, tier * 5);
+    const goldR = Math.round((1500 + (P.bestWave || 1) * 180) * goldScale);
+    return { id: "rk", kind: "kills", label: `[반복 ${repIdx+1}] 몬스터 ${goal}마리 처치`, goal, guide: "battle",
+      rewardTxt: `캡슐 +6 · 강화석 +6 · ${fmtNum(goldR)}G`,
+      reward: p => { p.capsules += 6; p.stones += 6; p.gold += goldR; } };
+  }
+  if (slot === 1) {
+    const goal = 10 + Math.min(20, tier * 2);
+    return { id: "rc", kind: "capOpens", label: `[반복 ${repIdx+1}] 야구공 캡슐 ${goal}회 열기`, goal, guide: "capsule",
+      rewardTxt: `강화석 +10 · 보호권 +1`,
+      reward: p => { p.stones += 10; p.shields += 1; } };
+  }
+  const goal = 50 + Math.min(70, tier * 10);
+  return { id: "rk2", kind: "kills", label: `[반복 ${repIdx+1}] 몬스터 ${goal}마리 토벌`, goal, guide: "battle",
+    rewardTxt: `코어 +2 · 캡슐 +10`,
+    reward: p => { p.cores += 2; p.capsules += 10; } };
+}
+function ensureRepeatQuestBase() {
+  if (P.qIdx < QUESTS.length) { P.qBase = null; return; }
+  if (typeof P.qBase !== "number" || !Number.isFinite(P.qBase)) {
+    const rq = getRepeatQuest(P.qIdx);
+    P.qBase = rq.kind === "capOpens" ? (P.capOpens || 0) : (P.kills || 0);
+  }
+}
 function getQuestState() {
-  const q = QUESTS[P.qIdx % QUESTS.length];
+  if (P.qIdx >= QUESTS.length) {
+    ensureRepeatQuestBase();
+    const q = getRepeatQuest(P.qIdx);
+    const val = q.kind === "capOpens" ? (P.capOpens || 0) : (P.kills || 0);
+    const cur = Math.max(0, val - P.qBase);
+    return { q, cur, done: cur >= q.goal };
+  }
+  const q = QUESTS[P.qIdx];
   let cur = 0;
   if (q.id==="k"||q.id==="k2") cur = P.kills;
   else if (q.id==="c") cur = P.capOpens;
@@ -892,7 +931,15 @@ function updateQuestUI() {
 }
 function onQuestClick() {
   const { q, done } = getQuestState();
-  if (done) { q.reward(P); P.qIdx+=1; sfx("ding"); clearGuide(); toast(`🎉 ${q.rewardTxt}`); saveData(); updateTopHUD(); updateQuestUI(); return; }
+  if (done) {
+    q.reward(P);
+    P.qIdx += 1;
+    P.qBase = null;
+    ensureRepeatQuestBase();
+    sfx("ding"); clearGuide(); toast(`🎉 ${q.rewardTxt}`);
+    saveData(); updateTopHUD(); updateQuestUI();
+    return;
+  }
   if (q.guide==="capsule") { switchTab("battle"); showGuideOn(document.getElementById("capFab"), "👇 캡슐 열기!"); }
   else if (q.guide==="enhance") { switchTab("enhance"); setTimeout(()=>showGuideOn(document.getElementById("btnDoEnhance"), "👇 강화 도전!"), 60); }
   else { switchTab("battle"); showGuideOn(document.getElementById("btnSwing"), "👇 스윙 사냥!"); }
